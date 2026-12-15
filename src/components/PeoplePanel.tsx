@@ -3,7 +3,7 @@ import { CITIES, cityName, findCity } from "../lib/cities";
 import { isValidTz } from "../lib/time";
 import type { Person } from "../lib/storage";
 import Avatar, { AvatarStack } from "./Avatar";
-import { ChevronDown, Link, Plus, X } from "./Icons";
+import { ChevronDown, Plus, X } from "./Icons";
 
 interface Props {
   groupName: string;
@@ -15,10 +15,9 @@ interface Props {
   onAdd: (name: string, tz: string, city?: string) => void;
   onRemove: (id: string) => void;
   onIncludeYou: (v: boolean) => void;
-  onCopyLink: () => void;
 }
 
-export default function PeoplePanel({ groupName, people, includeYou, me, max, onName, onAdd, onRemove, onIncludeYou, onCopyLink }: Props) {
+export default function PeoplePanel({ groupName, people, includeYou, me, max, onName, onAdd, onRemove, onIncludeYou }: Props) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [query, setQuery] = useState("");
@@ -91,9 +90,6 @@ export default function PeoplePanel({ groupName, people, includeYou, me, max, on
           </form>
           <p className={"form-msg" + (error ? " err" : "")} role="status">{full ? `That's the limit of ${max} people.` : error}</p>
 
-          <button className="link-btn" onClick={onCopyLink} disabled={people.length === 0}>
-            <Link size={14} /> Copy a link to this group
-          </button>
         </div>
       )}
     </section>

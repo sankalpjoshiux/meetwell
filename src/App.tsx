@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DayStrip from "./components/DayStrip";
 import Grid, { type Selection } from "./components/Grid";
-import { ArrowRight, Globe, Users } from "./components/Icons";
+import { ArrowRight, Globe, Link, Users } from "./components/Icons";
 import PeopleGroup from "./components/PeoplePanel";
 import SelectedView from "./components/SelectedView";
 import Settings from "./components/Settings";
@@ -9,7 +9,8 @@ import SharedMeeting from "./components/SharedMeeting";
 import Suggestions, { type SuggestItem } from "./components/Suggestions";
 import { cityName } from "./lib/cities";
 import { readMeetingHash, type Meeting } from "./lib/meeting";
-import { buildShareHash, loadState, newId, saveState, type AppState } from "./lib/storage";
+import { nativeShare } from "./lib/browser";
+import { buildShareHash, loadState, newId, readShareHash, saveState, type AppState } from "./lib/storage";
 import { joinNames, spanFor, type Row } from "./lib/summary";
 import { themeColor, themeVars } from "./lib/theme";
 import { browserTz, calendarDay, dayColumns, formatHourShort, formatTime, localHour, offsetFromToday, type CalendarDay } from "./lib/time";
@@ -29,6 +30,7 @@ export default function App() {
   const [state, setState] = useState<AppState>(() =>
     loadState(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false),
   );
+  const [initialShare] = useState(() => readShareHash(location.hash));
   const [shared, setShared] = useState<Meeting | null>(() => readMeetingHash(location.hash));
   const [view, setView] = useState<"plan" | "share">("plan");
   const [dayOffset, setDayOffset] = useState(0);
@@ -86,16 +88,15 @@ export default function App() {
 
   const items: SuggestItem[] = useMemo(() => {
     if (strict.length) {
-      return strict.map((w) => {
-        const hrs = w.end - w.start + 1;
-        return { start: w.start, end: w.end, sub: `${hrs} ${hrs === 1 ? "hr" : "hrs"} · everyone awake`, warn: false };
-      });
+      return strict.map((w) => ({ start: w.start, end: w.end, hrs: w.end - w.start + 1, sub: "Everyone awake", warn: false }));
     }
-    return loose.map((w) => {
-      const hrs = w.end - w.start + 1;
-      const names = joinNames(w.outsideRows.map((i) => rows[i].name));
-      return { start: w.start, end: w.end, sub: `${hrs} ${hrs === 1 ? "hr" : "hrs"} · ${names} outside awake hours`, warn: true };
-    });
+    return loose.map((w) => ({
+      start: w.start,
+      end: w.end,
+      hrs: w.end - w.start + 1,
+      sub: `${joinNames(w.outsideRows.map((i) => rows[i].name))} outside awake hours`,
+      warn: true,
+    }));
   }, [strict, loose, rows]);
 
   const selection: Selection | null = useMemo(() => {
@@ -155,6 +156,25 @@ export default function App() {
   const range = (s: number, e: number) => `${fc(cols[s])} – ${fc(cols[e] + 3_600_000)}`;
   const activePreset = PRESETS.find((p) => p.from === from && p.to === to)?.key;
   const hoursMode = customHours || !activePreset ? "custom" : activePreset;
+  // Open a shared planner link on the day it was shared.
+  const dateApplied = useRef(false);
+  useEffect(() => {
+    if (dateApplied.current || !initialShare?.date) return;
+    dateApplied.current = true;
+    const off = offsetFromToday(Date.now(), bench, initialShare.date);
+    if (Math.abs(off) <= 400) selectDay(off);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const sharePage = async () => {
+    const url = shared
+      ? location.href
+      : `${location.origin}${location.pathname}${buildShareHash(state.people, state.benchmark, { awakeFrom: from, awakeTo: to, date: day, name: state.groupName })}`;
+    const title = shared ? shared.title : `${state.groupName} on Meetwell`;
+    if (await nativeShare({ title, text: shared ? "Here is the time, in your timezone." : "Find a time that works for everyone.", url })) return;
+    copy(url, shared ? "Link copied." : "Link copied. It opens this same planner.");
+  };
+
   const goHome = () => {
     history.replaceState(null, "", location.pathname + location.search);
     setShared(null);
@@ -167,7 +187,10 @@ export default function App() {
         <img src="./favicon.svg" alt="" width={28} height={28} />
         <span>Meetwell</span>
       </a>
-      <Settings theme={state.theme} is24h={state.is24h} onTheme={(theme) => patch({ theme })} on24h={(is24h) => patch({ is24h })} />
+      <div className="top-actions">
+        <button className="btn" onClick={sharePage} disabled={!shared && state.people.length === 0}><Link size={16} /> Share</button>
+        <Settings theme={state.theme} is24h={state.is24h} onTheme={(theme) => patch({ theme })} on24h={(is24h) => patch({ is24h })} />
+      </div>
     </header>
   );
 
@@ -200,7 +223,6 @@ export default function App() {
           groupName={state.groupName} people={state.people} includeYou={state.includeYou} me={me} max={MAX_PEOPLE}
           onName={(groupName) => patch({ groupName })} onAdd={addPerson} onRemove={removePerson}
           onIncludeYou={(includeYou) => patch({ includeYou })}
-          onCopyLink={() => copy(`${location.origin}${location.pathname}${buildShareHash(state.people, state.benchmark)}`, "Group link copied. It holds names and cities only.")}
         />
 
         <div className="layout">

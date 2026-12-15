@@ -4,7 +4,8 @@ import { ArrowRight } from "./Icons";
 export interface SuggestItem {
   start: number;
   end: number;
-  sub: string;
+  hrs: number;
+  sub: string; // "Everyone awake" or "Alex outside awake hours"
   warn: boolean;
 }
 
@@ -37,29 +38,31 @@ export default function Suggestions({ items, loose, selection, range, onChoose, 
 
   return (
     <section className="sugg" aria-labelledby="sugg-h">
-      <div className="sugg-title">
-        <h2 id="sugg-h">{loose ? "Closest times" : "Suggested times"}</h2>
-        {loose && <p>No time suits everyone on this day. You can still pick one. We'll say who may not be available.</p>}
+      <div className="sugg-head">
+        <div className="sugg-title">
+          <h2 id="sugg-h">{loose ? "Closest times" : "Suggested times"}</h2>
+          {loose && <p>No time suits everyone on this day. You can still pick one. We'll say who may not be available.</p>}
+        </div>
+        {items.length > SHOWN && (
+          <button className="more-btn" onClick={() => setExpanded((e) => !e)}>
+            {expanded ? "Fewer times" : `More times (${items.length - SHOWN})`} <ArrowRight size={14} />
+          </button>
+        )}
       </div>
-      <div className="radio-list" role="radiogroup" aria-label="Suggested times">
+      <div className="radio-list" role="radiogroup" aria-label={loose ? "Closest times" : "Suggested times"}>
         {list.map((w) => {
           const on = !!selection && selection.start === w.start && selection.end === w.end;
           return (
             <button key={w.start} className={"radio-card" + (on ? " on" : "")} role="radio" aria-checked={on} onClick={() => onChoose(w)}>
               <span className="radio"><i /></span>
               <span className="rc-text">
-                <b>{range(w.start, w.end)}</b>
-                <small className={w.warn ? "warn" : ""}>{w.sub}</small>
+                <span className="rc-top"><b>{range(w.start, w.end)}</b><em>{w.hrs} {w.hrs === 1 ? "hr" : "hrs"}</em></span>
+                <small className={w.warn ? "warn" : "ok"}>{w.sub}</small>
               </span>
             </button>
           );
         })}
       </div>
-      {items.length > SHOWN && (
-        <button className="more-btn" onClick={() => setExpanded((e) => !e)}>
-          {expanded ? "Fewer times" : "More times"} <ArrowRight size={14} />
-        </button>
-      )}
     </section>
   );
 }

@@ -90,7 +90,16 @@ export function loadState(prefersDark: boolean): AppState {
     /* private mode or bad JSON: use defaults */
   }
   const shared = readShareHash(location.hash);
-  if (shared) state = { ...state, people: shared.people, benchmark: shared.benchmark ?? state.benchmark };
+  if (shared) {
+    state = {
+      ...state,
+      people: shared.people,
+      benchmark: shared.benchmark ?? state.benchmark,
+      awakeFrom: shared.awake ? shared.awake[0] : state.awakeFrom,
+      awakeTo: shared.awake ? shared.awake[1] : state.awakeTo,
+      groupName: shared.name ?? state.groupName,
+    };
+  }
   return state;
 }
 
@@ -102,34 +111,67 @@ export function saveState(s: AppState): void {
   }
 }
 
-// Share links look like  #p=Emma~Europe/London,Alex~America/Los_Angeles&b=Asia/Tokyo
-export function buildShareHash(people: Person[], benchmark: string | null): string {
-  const p = people.map((x) => `${encodeURIComponent(x.name)}~${x.tz}`).join(",");
-  const params = new URLSearchParams();
-  params.set("p", p);
-  if (benchmark) params.set("b", benchmark);
-  return "#" + params.toString().replace(/%2F/gi, "/").replace(/%2C/gi, ",");
+// Planner links carry the whole setup:
+//   #p=Emma~Europe/London~London,Alex~America/New_York&b=Asia/Tokyo&h=9-18&d=2026-12-16&n=Weekly%20sync
+// Older links with two parts per person (Name~zone) still work.
+export interface PlannerShare {
+  people: Person[];
+  benchmark: string | null;
+  awake: [number, number] | null;
+  date: { year: number; month: number; day: number } | null;
+  name: string | null;
 }
 
-export function readShareHash(hash: string): { people: Person[]; benchmark: string | null } | null {
+const enc = (v: string) => encodeURIComponent(v).replace(/~/g, "%7E");
+const dec = (v: string) => {
+  try {
+    return decodeURIComponent(v.replace(/\+/g, " "));
+  } catch {
+    return "";
+  }
+};
+const pretty = (v: string) => v.replace(/%2F/gi, "/");
+
+export function buildShareHash(
+  people: Person[],
+  benchmark: string | null,
+  extra: { awakeFrom?: number; awakeTo?: number; date?: { year: number; month: number; day: number }; name?: string } = {},
+): string {
+  const parts = [`p=${people.map((x) => [enc(x.name), x.tz, ...(x.city ? [enc(x.city)] : [])].join("~")).join(",")}`];
+  if (benchmark) parts.push(`b=${pretty(encodeURIComponent(benchmark))}`);
+  if (extra.awakeFrom !== undefined && extra.awakeTo !== undefined) parts.push(`h=${extra.awakeFrom}-${extra.awakeTo}`);
+  if (extra.date) parts.push(`d=${extra.date.year}-${String(extra.date.month + 1).padStart(2, "0")}-${String(extra.date.day).padStart(2, "0")}`);
+  if (extra.name) parts.push(`n=${encodeURIComponent(extra.name.slice(0, 80))}`);
+  return "#" + parts.join("&");
+}
+
+export function readShareHash(hash: string): PlannerShare | null {
   if (!hash || hash.length < 3) return null;
-  const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const p = params.get("p");
-  if (!p) return null;
+  const raw: Record<string, string> = {};
+  for (const kv of hash.replace(/^#/, "").split("&")) {
+    const i = kv.indexOf("=");
+    if (i > 0) raw[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  if (!raw.p) return null;
   const people: Person[] = [];
-  for (const part of p.split(",").slice(0, 12)) {
-    const i = part.lastIndexOf("~");
-    if (i < 1) continue;
-    let name: string;
-    try {
-      name = decodeURIComponent(part.slice(0, i)).slice(0, 40);
-    } catch {
-      continue;
-    }
-    const tz = part.slice(i + 1);
-    if (name && isValidTz(tz)) people.push({ id: newId(), name, tz });
+  for (const part of raw.p.split(",").slice(0, 12)) {
+    const [rawName, tz, rawCity] = part.split("~");
+    const name = dec(rawName ?? "").trim().slice(0, 40);
+    const city = rawCity ? dec(rawCity).trim().slice(0, 60) : "";
+    if (name && tz && isValidTz(tz)) people.push(city ? { id: newId(), name, tz, city } : { id: newId(), name, tz });
   }
   if (people.length === 0) return null;
-  const b = params.get("b");
-  return { people, benchmark: b && isValidTz(b) ? b : null };
+  const b = raw.b ? dec(raw.b) : "";
+  const h = raw.h?.match(/^(\d{1,2})-(\d{1,2})$/);
+  const from = h ? Number(h[1]) : -1;
+  const to = h ? Number(h[2]) : -1;
+  const d = raw.d?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const n = raw.n ? dec(raw.n).trim().slice(0, 80) : "";
+  return {
+    people,
+    benchmark: b && isValidTz(b) ? b : null,
+    awake: h && from >= 0 && to <= 24 && from < to ? [from, to] : null,
+    date: d && Number(d[2]) >= 1 && Number(d[2]) <= 12 ? { year: Number(d[1]), month: Number(d[2]) - 1, day: Number(d[3]) } : null,
+    name: n || null,
+  };
 }
