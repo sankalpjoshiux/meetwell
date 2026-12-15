@@ -6,14 +6,14 @@ Add anyone's city and it draws their day as a strip of color: gold for daylight,
 
 ## Features
 
+- Pick a day, see everyone's awake hours as green bars, and the best overlap as a blue band.
+- Suggested times: ranked slots where everyone is awake, daytime first. Switch between waking hours, work hours or a custom range.
+- Share the meeting: pick a slot, then share a link. Each person opens a page showing the time in their own timezone, with Google Calendar and `.ics` buttons. You can also copy the message or open your email app with the invite ready.
+- Meeting links hold everything in the URL (time, names, cities). No server, no account.
 - Any city: about 100 curated cities plus every IANA zone your browser knows, or type a zone like `Asia/Tokyo`.
 - Correct time math through `Intl`, including DST days (23 or 25 hour columns) and half-hour zones such as India and Nepal.
 - Drag with a mouse or finger, or use the arrow keys (Shift extends, Esc clears).
-- A "now" line, each person's current time, and "next day" hints when a window crosses midnight.
-- Ranked recommended windows, plus windows inside your own free hours.
-- Copy any window as plain text for a chat.
-- Share link: puts people and zone in the URL. Nothing is stored on a server.
-- Saves your settings in the browser. Light and dark themes (follows your system at first), 12 or 24 hour clock.
+- Light and dark themes, 12 or 24 hour clock, settings saved in the browser.
 
 ## Develop
 
@@ -31,5 +31,5 @@ The included workflow (`.github/workflows/deploy.yml`) publishes to GitHub Pages
 
 ## Layout
 
-- `src/lib/time.ts`: timezone math. `windows.ts`: comfort scoring. `storage.ts`: saved state and share links. `theme.ts`: color tokens for both themes.
-- `src/components/`: grid, window cards, add form, settings.
+- `src/lib/time.ts`: timezone math. `windows.ts`: window search. `meeting.ts`: meeting links, invite text, calendar files. `storage.ts`: saved state and group links. `theme.ts`: color tokens for both themes.
+- `src/components/`: grid, suggestions, people card, share step, shared meeting page, settings.

@@ -153,7 +153,19 @@ export function findCity(query: string): City | undefined {
 }
 
 /** Short place name for a zone: the first curated city on it, else the zone's last segment. */
-export function cityName(tz: string): string {
+const ALIASES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+};
+
+export const canonicalTz = (tz: string) => ALIASES[tz] ?? tz;
+
+export function cityName(tzId: string): string {
+  const tz = canonicalTz(tzId);
   const hit = CITIES.find((c) => c.tz === tz);
   return hit ? hit.name : tz.split("/").pop()!.replace(/_/g, " ");
 }

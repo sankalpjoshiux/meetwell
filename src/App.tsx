@@ -1,25 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import AddPerson from "./components/AddPerson";
+import DayStrip from "./components/DayStrip";
 import Grid, { type Selection } from "./components/Grid";
-import { ChevronLeft, ChevronRight, Link, Sparkles, Users } from "./components/Icons";
+import { ArrowRight, Globe, Users } from "./components/Icons";
+import PeopleGroup from "./components/PeoplePanel";
+import SelectedView from "./components/SelectedView";
 import Settings from "./components/Settings";
-import WindowCard from "./components/WindowCard";
+import SharedMeeting from "./components/SharedMeeting";
+import Suggestions from "./components/Suggestions";
 import { cityName } from "./lib/cities";
+import { readMeetingHash, type Meeting } from "./lib/meeting";
 import { buildShareHash, loadState, newId, saveState, type AppState } from "./lib/storage";
-import { spanFor, summaryText, type Row } from "./lib/summary";
-import { themeVars } from "./lib/theme";
-import { browserTz, calendarDay, dayColumns, formatClock, formatDayLabel, formatTime, localHour } from "./lib/time";
-import { freeColumns, groupRuns, recommend } from "./lib/windows";
+import { spanFor, type Row } from "./lib/summary";
+import { themeColor, themeVars } from "./lib/theme";
+import { browserTz, calendarDay, dayColumns, formatHourShort, formatTime, localHour, offsetFromToday, type CalendarDay } from "./lib/time";
+import { inRange, recommend } from "./lib/windows";
 
 const MAX_PEOPLE = 12;
+const PRESETS = [
+  { key: "waking", label: "Waking hours", from: 8, to: 21 },
+  { key: "work", label: "Work hours", from: 9, to: 18 },
+] as const;
 
 export default function App() {
   const me = useMemo(() => browserTz(), []);
   const [state, setState] = useState<AppState>(() =>
     loadState(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false),
   );
+  const [shared, setShared] = useState<Meeting | null>(() => readMeetingHash(location.hash));
+  const [view, setView] = useState<"plan" | "share">("plan");
   const [dayOffset, setDayOffset] = useState(0);
+  const [stripStart, setStripStart] = useState(0);
   const [sel, setSel] = useState<{ anchor: number; head: number } | null>(null);
+  const [customHours, setCustomHours] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [toast, setToast] = useState("");
   const anchorRef = useRef(0);
@@ -27,16 +39,18 @@ export default function App() {
 
   const patch = useCallback((p: Partial<AppState>) => setState((s) => ({ ...s, ...p })), []);
 
-  // Save settings, apply theme tokens, and drop a share hash once it has been read.
   useEffect(() => saveState(state), [state]);
   useEffect(() => {
     const root = document.documentElement;
     for (const [k, v] of Object.entries(themeVars(state.theme))) root.style.setProperty(k, v);
     root.style.colorScheme = state.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", state.theme === "dark" ? "#0A0A0D" : "#F5F5F7");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColor(state.theme));
   }, [state.theme]);
   useEffect(() => {
-    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    if (location.hash.startsWith("#p=")) history.replaceState(null, "", location.pathname + location.search);
+    const onHash = () => setShared(readMeetingHash(location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -49,19 +63,22 @@ export default function App() {
   );
   const bench = state.benchmark ?? me;
   const benchLabel = bench === me ? "your" : `${cityName(bench)}'s`;
-
   const benchOptions = useMemo(() => {
     const zones = new Set<string>([me, ...rows.map((r) => r.tz), bench]);
     return [...zones].map((tz) => ({ tz, label: tz === me ? `${cityName(tz)} (you)` : cityName(tz) }));
   }, [rows, me, bench]);
 
+  const { awakeFrom: from, awakeTo: to } = state;
   const day = useMemo(() => calendarDay(now, bench, dayOffset), [now, bench, dayOffset]);
   const cols = useMemo(() => dayColumns(day, bench), [day, bench]);
   const hours = useMemo(() => rows.map((r) => cols.map((c) => localHour(c, r.tz))), [rows, cols]);
-  const free = useMemo(() => freeColumns(hours, state.awakeFrom, state.awakeTo), [hours, state.awakeFrom, state.awakeTo]);
-  const freeRuns = useMemo(() => groupRuns(free), [free]);
-  const picks = useMemo(() => recommend(hours), [hours]);
-  const dateLabel = formatDayLabel(day, dayOffset);
+  const awake = useMemo(() => hours.map((row) => row.map((h) => inRange(h, from, to))), [hours, from, to]);
+  const top = useMemo(() => recommend(hours, from, to, { limit: 3 }), [hours, from, to]);
+  const all = useMemo(() => recommend(hours, from, to, { limit: 24 }), [hours, from, to]);
+  const dateLabel = useMemo(
+    () => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(Date.UTC(day.year, day.month, day.day)),
+    [day],
+  );
 
   const selection: Selection | null = useMemo(() => {
     if (!sel) return null;
@@ -70,16 +87,29 @@ export default function App() {
     return { start: Math.min(a, h), end: Math.max(a, h) };
   }, [sel, cols.length]);
 
-  const select = useCallback((anchor: number, head: number) => setSel({ anchor, head }), []);
-  const view = (start: number, end: number) => {
-    anchorRef.current = start;
-    setSel({ anchor: start, head: end });
-  };
+  // Start on the best suggestion whenever the day, people or hours change.
+  const signature = `${day.year}-${day.month}-${day.day}|${bench}|${from}|${to}|${rows.map((r) => r.id + r.tz).join()}`;
+  useEffect(() => {
+    const first = top[0];
+    anchorRef.current = first ? first.start : 0;
+    setSel(first ? { anchor: first.start, head: first.end } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature]);
+
+  const outsideIds = useMemo(() => {
+    const s = new Set<string>();
+    if (!selection) return s;
+    rows.forEach((r, ri) => {
+      for (let c = selection.start; c <= selection.end; c++) if (!awake[ri][c]) s.add(r.id);
+    });
+    return s;
+  }, [selection, rows, awake]);
+  const outsideNames = rows.filter((r) => outsideIds.has(r.id)).map((r) => r.name);
 
   const say = (msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 2400);
+    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
   };
   const copy = async (text: string, ok: string) => {
     try {
@@ -90,12 +120,13 @@ export default function App() {
     }
   };
 
-  const copyWindow = (start: number, end: number) =>
-    copy(summaryText(rows, spanFor(cols, start, end), state.is24h, day, `${dateLabel} (${benchLabel} time)`), "Copied to clipboard");
-  const share = () =>
-    copy(`${location.origin}${location.pathname}${buildShareHash(state.people, state.benchmark)}`, "Link copied. It holds your people and zone, nothing else.");
+  const selectDay = (off: number) => {
+    setDayOffset(off);
+    setStripStart((s) => (off < s ? off : off > s + 4 ? off - 4 : s));
+  };
+  const pickDate = (d: CalendarDay) => selectDay(offsetFromToday(now, bench, d));
 
-  const addPerson = (name: string, tz: string) => patch({ people: [...state.people, { id: newId(), name, tz }] });
+  const addPerson = (name: string, tz: string, city?: string) => patch({ people: [...state.people, { id: newId(), name, tz, city }] });
   const removePerson = (id: string) => {
     const people = state.people.filter((p) => p.id !== id);
     const stillThere = state.benchmark === null || state.benchmark === me || people.some((p) => p.tz === state.benchmark);
@@ -103,124 +134,129 @@ export default function App() {
   };
 
   const fc = (ms: number) => formatTime(ms, bench, state.is24h);
-  const range = (s: number, e: number) => `${fc(cols[s])} – ${fc(cols[e] + 3_600_000)} ${benchLabel} time`;
-  const isToday = dayOffset === 0;
+  const range = (s: number, e: number) => `${fc(cols[s])} – ${fc(cols[e] + 3_600_000)}`;
+  const activePreset = PRESETS.find((p) => p.from === from && p.to === to)?.key;
+  const hoursMode = customHours || !activePreset ? "custom" : activePreset;
+  const goHome = () => {
+    history.replaceState(null, "", location.pathname + location.search);
+    setShared(null);
+    setView("plan");
+  };
+
+  const header = (
+    <header className="top">
+      <a className="brand" href={location.pathname} onClick={(e) => { e.preventDefault(); goHome(); }}>
+        <img src="./favicon.svg" alt="" width={28} height={28} />
+        <span>Meetwell</span>
+      </a>
+      <Settings theme={state.theme} is24h={state.is24h} onTheme={(theme) => patch({ theme })} on24h={(is24h) => patch({ is24h })} />
+    </header>
+  );
+
+  let body;
+  if (shared) {
+    body = <SharedMeeting meeting={shared} now={now} is24h={state.is24h} copy={copy} onLeave={goHome} />;
+  } else if (view === "share" && selection) {
+    body = (
+      <SelectedView
+        rows={rows} span={spanFor(cols, selection.start, selection.end)} benchTz={bench} is24h={state.is24h}
+        outsideIds={outsideIds} title={state.groupName} organizer={state.organizer}
+        onTitle={(groupName) => patch({ groupName })} onOrganizer={(organizer) => patch({ organizer })}
+        onBack={() => setView("plan")} copy={copy} say={say}
+      />
+    );
+  } else {
+    body = (
+      <div className="stack">
+        <div className="hero">
+          <h1>Find a time that works for everyone</h1>
+          <p>See when your people are awake, find the overlap, and share the meeting in seconds. For team calls, clients, friends and family.</p>
+        </div>
+
+        <PeopleGroup
+          groupName={state.groupName} people={state.people} includeYou={state.includeYou} me={me} max={MAX_PEOPLE}
+          onName={(groupName) => patch({ groupName })} onAdd={addPerson} onRemove={removePerson}
+          onIncludeYou={(includeYou) => patch({ includeYou })}
+          onCopyLink={() => copy(`${location.origin}${location.pathname}${buildShareHash(state.people, state.benchmark)}`, "Group link copied. It holds names and cities only.")}
+        />
+
+        <DayStrip now={now} tz={bench} stripStart={stripStart} selected={dayOffset} day={day} onSelect={selectDay} onPickDate={pickDate} />
+
+        {rows.length === 0 ? (
+          <div className="card empty"><Users size={28} /><p>Add someone to see the overlap.</p></div>
+        ) : (
+          <section className="card grid-card">
+            <div className="grid-tools">
+              <label className="pill-select">
+                <Globe size={15} />
+                <select aria-label="Show times in" value={bench} onChange={(e) => patch({ benchmark: e.target.value === me ? null : e.target.value })}>
+                  {benchOptions.map((o) => <option key={o.tz} value={o.tz}>{o.label}</option>)}
+                </select>
+              </label>
+              <div className="seg" role="group" aria-label="Awake hours">
+                {PRESETS.map((p) => (
+                  <button key={p.key} className={hoursMode === p.key ? "on" : ""} onClick={() => { setCustomHours(false); patch({ awakeFrom: p.from, awakeTo: p.to }); }}>{p.label}</button>
+                ))}
+                <button className={hoursMode === "custom" ? "on" : ""} onClick={() => setCustomHours(true)}>Custom</button>
+              </div>
+            </div>
+            {hoursMode === "custom" && (
+              <div className="range-pick">
+                <span>Awake from</span>
+                <select aria-label="Awake from" value={from} onChange={(e) => patch({ awakeFrom: Math.min(+e.target.value, to - 1) })}>
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
+                </select>
+                <span>to</span>
+                <select aria-label="Awake until" value={to} onChange={(e) => patch({ awakeTo: Math.max(+e.target.value, from + 1) })}>
+                  {Array.from({ length: 24 }, (_, h) => h + 1).map((h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
+                </select>
+                <span className="muted">on everyone's own clock</span>
+              </div>
+            )}
+
+            <Grid
+              rows={rows} cols={cols} awake={awake} selection={selection} is24h={state.is24h} benchTz={bench}
+              nowMs={dayOffset === 0 ? now : null} onSelect={(a, h) => setSel({ anchor: a, head: h })} onClear={() => setSel(null)} anchorRef={anchorRef}
+            />
+
+            <div className="legend">
+              <span><i className="sw awake" /> Awake</span>
+              <span><i className="sw asleep" /> Usually asleep</span>
+              <span><i className="sw best" /> Selected time</span>
+              {cols.length !== 24 && <span className="legend-note">This day has {cols.length} hours (clocks change).</span>}
+            </div>
+            <p className="fine">Drag across the grid to try a time, or use the arrow keys. Times are in {benchLabel} time.</p>
+          </section>
+        )}
+
+        {rows.length > 0 && (
+          <Suggestions
+            top={top} all={all} selection={selection} range={range} dateLabel={dateLabel}
+            onChoose={(w) => { anchorRef.current = w.start; setSel({ anchor: w.start, head: w.end }); }}
+            onNextDay={() => selectDay(dayOffset + 1)}
+          />
+        )}
+
+        {selection && (
+          <div className={"status " + (outsideNames.length ? "warn" : "ok")} role="status">
+            {outsideNames.length === 0
+              ? `${range(selection.start, selection.end)} works: everyone is awake.`
+              : `${range(selection.start, selection.end)}: ${outsideNames.join(", ")} would be outside awake hours.`}
+          </div>
+        )}
+
+        <button className="btn primary big sticky" disabled={!selection} onClick={() => { setView("share"); window.scrollTo({ top: 0 }); }}>
+          Next: share this time <ArrowRight size={18} />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
       <main className="shell">
-        <header className="top">
-          <div>
-            <h1>When is everyone awake?</h1>
-            <p className="lede">Each person's day as a strip of color. Where everyone is awake, the grid lights up.</p>
-          </div>
-          <div className="top-actions">
-            <button className="btn" onClick={share} disabled={state.people.length === 0}><Link size={15} /> Share</button>
-            <Settings theme={state.theme} is24h={state.is24h} onTheme={(theme) => patch({ theme })} on24h={(is24h) => patch({ is24h })} />
-          </div>
-        </header>
-
-        <AddPerson onAdd={addPerson} full={state.people.length >= MAX_PEOPLE} />
-
-        <section className="card controls" aria-label="Grid controls">
-          <label className="field">
-            <span>Align hours to</span>
-            <select value={bench} onChange={(e) => patch({ benchmark: e.target.value === me ? null : e.target.value })}>
-              {benchOptions.map((o) => <option key={o.tz} value={o.tz}>{o.label}</option>)}
-            </select>
-          </label>
-          <div className="field">
-            <span>Day</span>
-            <div className="scrub">
-              <button className="icon-btn" onClick={() => setDayOffset((d) => d - 1)} aria-label="Previous day"><ChevronLeft /></button>
-              <div className="scrub-label" aria-live="polite">{dateLabel}</div>
-              <button className="icon-btn" onClick={() => setDayOffset((d) => d + 1)} aria-label="Next day"><ChevronRight /></button>
-              <button className="link-btn" onClick={() => setDayOffset(0)} disabled={isToday}>Today</button>
-            </div>
-          </div>
-          <div className="field">
-            <span>Free hours (everyone's own clock)</span>
-            <div className="range-pick">
-              <select aria-label="Free from" value={state.awakeFrom} onChange={(e) => patch({ awakeFrom: Math.min(+e.target.value, state.awakeTo - 1) })}>
-                {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{formatClock(h, 0, state.is24h)}</option>)}
-              </select>
-              <span>to</span>
-              <select aria-label="Free until" value={state.awakeTo} onChange={(e) => patch({ awakeTo: Math.max(+e.target.value, state.awakeFrom + 1) })}>
-                {Array.from({ length: 24 }, (_, h) => h + 1).map((h) => <option key={h} value={h}>{formatClock(h, 0, state.is24h)}</option>)}
-              </select>
-            </div>
-          </div>
-          <label className="check">
-            <input type="checkbox" checked={state.includeYou} onChange={(e) => patch({ includeYou: e.target.checked })} />
-            <span>Include me ({cityName(me)})</span>
-          </label>
-        </section>
-
-        <p className="hint-line">Drag across the grid to test a time. On a keyboard, focus the grid and use the arrow keys.</p>
-
-        {rows.length === 0 ? (
-          <div className="card empty"><Users size={28} /><p>Add someone above to see the overlap.</p></div>
-        ) : (
-          <section className="card grid-card">
-            <Grid
-              rows={rows} cols={cols} hours={hours} free={free} selection={selection} is24h={state.is24h}
-              benchTz={bench} nowMs={isToday ? now : null} tickNow={now}
-              onSelect={select} onClear={() => setSel(null)} onRemove={removePerson} anchorRef={anchorRef}
-            />
-            <div className="legend">
-              <span><i className="sw day" /> Day</span>
-              <span><i className="sw edge" /> Dawn / dusk</span>
-              <span><i className="sw night" /> Night</span>
-              <span><i className="sw free" /> Everyone free</span>
-              <span className="legend-note">Hours shown in {benchLabel} time{cols.length !== 24 ? ` · this day has ${cols.length} hours (clocks change)` : ""}.</span>
-            </div>
-          </section>
-        )}
-
-        {selection && (
-          <WindowCard
-            title={range(selection.start, selection.end)} tone="blue" rows={rows} cols={cols}
-            start={selection.start} end={selection.end} is24h={state.is24h} refDay={day} showPeriod
-            onCopy={() => copyWindow(selection.start, selection.end)} onClear={() => setSel(null)}
-          />
-        )}
-
-        {rows.length > 0 && (
-          <>
-            <section className="block">
-              <h2><Sparkles size={16} /> Recommended windows</h2>
-              <p className="sub">Ranked by comfort. Daytime wins, dusk is fine, nobody gets woken at 3am.</p>
-              {picks.length === 0 ? (
-                <p className="none">No hour on this day keeps everyone out of their night. Try another day or another zone.</p>
-              ) : (
-                picks.map((w, i) => (
-                  <WindowCard
-                    key={w.start} badge={`#${i + 1}`} title={range(w.start, w.end)} tone="teal" rows={rows} cols={cols}
-                    start={w.start} end={w.end} is24h={state.is24h} refDay={day}
-                    onView={() => view(w.start, w.end)} onCopy={() => copyWindow(w.start, w.end)}
-                  />
-                ))
-              )}
-            </section>
-
-            <section className="block">
-              <h2>Inside your free hours</h2>
-              <p className="sub">Every column outlined on the grid, from {formatClock(state.awakeFrom, 0, state.is24h)} to {formatClock(state.awakeTo, 0, state.is24h)} for everyone.</p>
-              {freeRuns.length === 0 ? (
-                <p className="none">No hour works for everyone. Widen the free hours above.</p>
-              ) : (
-                freeRuns.map((w) => (
-                  <WindowCard
-                    key={w.start} title={range(w.start, w.end)} tone="amber" rows={rows} cols={cols}
-                    start={w.start} end={w.end} is24h={state.is24h} refDay={day}
-                    onView={() => view(w.start, w.end)} onCopy={() => copyWindow(w.start, w.end)}
-                  />
-                ))
-              )}
-            </section>
-          </>
-        )}
-
+        {header}
+        {body}
         <footer className="foot">
           <a className="bmc" href="https://www.buymeacoffee.com/sj.experiments" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a>
           <span>

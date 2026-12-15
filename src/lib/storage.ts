@@ -5,6 +5,7 @@ export interface Person {
   id: string;
   name: string;
   tz: string;
+  city?: string; // the city the person picked, since many cities share a zone
 }
 
 export interface AppState {
@@ -15,6 +16,8 @@ export interface AppState {
   awakeTo: number;
   theme: ThemeMode;
   is24h: boolean;
+  groupName: string;
+  organizer: string; // your name on shared meetings
 }
 
 const KEY = "meetwell:v2";
@@ -24,9 +27,10 @@ export function newId(): string {
 }
 
 export const DEFAULT_PEOPLE: Omit<Person, "id">[] = [
-  { name: "Emma", tz: "Europe/London" },
-  { name: "Alex", tz: "America/Los_Angeles" },
-  { name: "Sam", tz: "Australia/Sydney" },
+  { name: "Alex", tz: "America/New_York", city: "New York" },
+  { name: "Emma", tz: "Europe/London", city: "London" },
+  { name: "Priya", tz: "Asia/Kolkata", city: "Mumbai" },
+  { name: "Sam", tz: "Asia/Dubai", city: "Dubai" },
 ];
 
 export function defaultState(prefersDark: boolean): AppState {
@@ -38,6 +42,8 @@ export function defaultState(prefersDark: boolean): AppState {
     awakeTo: 21,
     theme: prefersDark ? "dark" : "light",
     is24h: false,
+    groupName: "Weekly sync",
+    organizer: "",
   };
 }
 
@@ -51,7 +57,12 @@ export function sanitize(raw: unknown, base: AppState): AppState {
   const people = Array.isArray(r.people)
     ? r.people
         .filter((p): p is Person => !!p && typeof p.name === "string" && typeof p.tz === "string" && isValidTz(p.tz))
-        .map((p) => ({ id: typeof p.id === "string" ? p.id : newId(), name: p.name.slice(0, 40), tz: p.tz }))
+        .map((p) => ({
+          id: typeof p.id === "string" ? p.id : newId(),
+          name: p.name.slice(0, 40),
+          tz: p.tz,
+          city: typeof p.city === "string" ? p.city.slice(0, 60) : undefined,
+        }))
         .slice(0, 12)
     : base.people;
   const awakeFrom = clampHour(r.awakeFrom, base.awakeFrom);
@@ -64,6 +75,8 @@ export function sanitize(raw: unknown, base: AppState): AppState {
     awakeTo: Math.max(awakeTo, awakeFrom + 1),
     theme: r.theme === "dark" || r.theme === "light" ? r.theme : base.theme,
     is24h: typeof r.is24h === "boolean" ? r.is24h : base.is24h,
+    groupName: typeof r.groupName === "string" && r.groupName.trim() ? r.groupName.trim().slice(0, 80) : base.groupName,
+    organizer: typeof r.organizer === "string" ? r.organizer.trim().slice(0, 40) : base.organizer,
   };
 }
 

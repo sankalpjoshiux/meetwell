@@ -31,24 +31,38 @@ describe("freeColumns", () => {
 });
 
 describe("recommend", () => {
-  const col = (...hours: number[]) => hours;
-  it("never includes a column where anyone is in the night", () => {
-    // Two people, 24 columns, 9 hours apart.
-    const a = Array.from({ length: 24 }, (_, h) => h);
-    const b = a.map((h) => (h + 9) % 24);
-    const wins = recommend([a, b]);
-    for (const w of wins) {
+  const day = Array.from({ length: 24 }, (_, h) => h);
+  const shifted = (n: number) => day.map((h) => (h + n) % 24);
+
+  it("only suggests columns where everyone is inside their awake range", () => {
+    const rows = [day, shifted(9)];
+    const wins = recommend(rows, 8, 21, { limit: 10 });
+    expect(wins.length).toBeGreaterThan(0);
+    for (const w of wins)
       for (let c = w.start; c <= w.end; c++) {
-        expect(periodOf(a[c]).key).not.toBe("night");
-        expect(periodOf(b[c]).key).not.toBe("night");
+        expect(rows[0][c]).toBeGreaterThanOrEqual(8);
+        expect(rows[0][c]).toBeLessThan(21);
+        expect(rows[1][c]).toBeGreaterThanOrEqual(8);
+        expect(rows[1][c]).toBeLessThan(21);
       }
-    }
   });
   it("returns nothing when someone is always asleep", () => {
-    expect(recommend([col(2, 3, 4), col(12, 13, 14)])).toEqual([]);
+    expect(recommend([[2, 3, 4], [12, 13, 14]], 8, 21)).toEqual([]);
   });
-  it("ranks daytime above dusk", () => {
-    const wins = recommend([col(19, 12, 13, 14, 22)]);
-    expect(wins[0]).toMatchObject({ start: 1, end: 3 });
+  it("prefers daytime over dusk", () => {
+    expect(recommend([[19, 12, 13, 14, 22]], 8, 21)[0]).toMatchObject({ start: 1, end: 3 });
+  });
+  it("cuts long stretches into slots of at most three hours that never overlap", () => {
+    const wins = recommend([day], 8, 21, { limit: 10 });
+    wins.forEach((w) => expect(w.end - w.start + 1).toBeLessThanOrEqual(3));
+    const sorted = [...wins].sort((a, b) => a.start - b.start);
+    sorted.slice(1).forEach((w, i) => expect(w.start).toBeGreaterThan(sorted[i].end));
+  });
+  it("respects a business-hours range", () => {
+    const wins = recommend([day], 9, 18, { limit: 10 });
+    wins.forEach((w) => {
+      expect(w.start).toBeGreaterThanOrEqual(9);
+      expect(w.end).toBeLessThan(18);
+    });
   });
 });

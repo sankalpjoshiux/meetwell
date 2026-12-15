@@ -3,6 +3,9 @@ import {
   dayColumns,
   dayDelta,
   formatClock,
+  formatDate,
+  formatHourShort,
+  tzLabel,
   formatTime,
   localHour,
   offsetMinutes,
@@ -51,13 +54,13 @@ describe("dayColumns", () => {
 
 describe("formatting", () => {
   it("formats 12h and 24h", () => {
-    expect(formatClock(0, 0, false)).toBe("12am");
-    expect(formatClock(12, 30, false)).toBe("12:30pm");
+    expect(formatClock(0, 0, false)).toBe("12:00 AM");
+    expect(formatClock(12, 30, false)).toBe("12:30 PM");
     expect(formatClock(17, 5, true)).toBe("17:05");
   });
   it("shows India's half hour", () => {
     const t = Date.UTC(2026, 0, 15, 12, 0);
-    expect(formatTime(t, "Asia/Kolkata", false)).toBe("5:30pm");
+    expect(formatTime(t, "Asia/Kolkata", false)).toBe("5:30 PM");
     expect(localHour(t, "Asia/Kolkata")).toBe(17.5);
   });
 });
@@ -66,5 +69,21 @@ describe("dayDelta", () => {
   it("reports next-day for Sydney when the benchmark is Los Angeles", () => {
     const t = Date.UTC(2026, 0, 15, 20); // 12pm LA, 7am next day Sydney
     expect(dayDelta(t, "Australia/Sydney", { year: 2026, month: 0, day: 15 })).toBe(1);
+  });
+});
+
+describe("labels", () => {
+  it("short hour labels", () => {
+    expect(formatHourShort(6, false)).toBe("6 AM");
+    expect(formatHourShort(0, true)).toBe("00:00");
+  });
+  it("timezone labels carry the offset", () => {
+    const summer = Date.UTC(2026, 6, 15, 12);
+    expect(tzLabel(summer, "America/New_York")).toBe("EDT (UTC-4)");
+    expect(tzLabel(summer, "Asia/Kolkata")).toMatch(/UTC\+5:30\)$/);
+    expect(tzLabel(summer, "Australia/Sydney")).toMatch(/UTC\+10\)$/);
+  });
+  it("formats the date in the zone", () => {
+    expect(formatDate(Date.UTC(2026, 8, 22, 23), "Australia/Sydney")).toBe("Wed, Sep 23");
   });
 });

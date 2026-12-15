@@ -122,10 +122,17 @@ export function formatTime(ms: number, tz: string, is24h: boolean): string {
 
 export function formatClock(hour: number, minute: number, is24h: boolean): string {
   const h = ((hour % 24) + 24) % 24;
-  if (is24h) return `${String(h).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  const mm = String(minute).padStart(2, "0");
+  if (is24h) return `${String(h).padStart(2, "0")}:${mm}`;
   const h12 = h % 12 === 0 ? 12 : h % 12;
-  const mm = minute === 0 ? "" : `:${String(minute).padStart(2, "0")}`;
-  return `${h12}${mm}${h < 12 ? "am" : "pm"}`;
+  return `${h12}:${mm} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** Whole-hour label for axes and menus: "6 AM" or "06:00". */
+export function formatHourShort(hour: number, is24h: boolean): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (is24h) return `${String(h).padStart(2, "0")}:00`;
+  return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? "AM" : "PM"}`;
 }
 
 /** Whole days between the calendar day of `ms` in `tz` and `ref`. */
@@ -146,10 +153,39 @@ export function formatDayLabel(d: CalendarDay, dayOffset: number): string {
   return `${weekday} · ${short}`;
 }
 
-/** Short label for inside a grid cell: "3a", "1:30p" or "03". */
-export function formatCompact(hour: number, minute: number, is24h: boolean): string {
-  const h = ((hour % 24) + 24) % 24;
-  if (is24h) return minute === 0 ? String(h).padStart(2, "0") : `${String(h).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}${minute === 0 ? "" : ":" + String(minute).padStart(2, "0")}${h < 12 ? "a" : "p"}`;
+/** "Tue, Sep 22" for the calendar day of `ms` in `tz`. */
+export function formatDate(ms: number, tz: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" }).format(ms);
+}
+
+/** "EDT (UTC-4)", "IST (UTC+5:30)" or "(UTC+10)". */
+export function tzLabel(ms: number, tz: string): string {
+  const off = offsetMinutes(ms, tz);
+  const sign = off < 0 ? "-" : "+";
+  const a = Math.abs(off);
+  const hh = Math.floor(a / 60);
+  const mm = a % 60;
+  const utc = `UTC${sign}${hh}${mm ? ":" + String(mm).padStart(2, "0") : ""}`;
+  let abbr = "";
+  try {
+    const part = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" })
+      .formatToParts(ms)
+      .find((p) => p.type === "timeZoneName")?.value;
+    if (part && /^[A-Z]{2,5}$/.test(part)) abbr = part;
+  } catch {
+    /* ignore */
+  }
+  return abbr ? `${abbr} (${utc})` : `(${utc})`;
+}
+
+/** Calendar day of `ms` in `tz` as a CalendarDay. */
+export function dayOf(ms: number, tz: string): CalendarDay {
+  const w = wallTimeAt(ms, tz);
+  return { year: w.year, month: w.month, day: w.day };
+}
+
+/** Whole days from the calendar day of `now` in `tz` to `d`. */
+export function offsetFromToday(now: number, tz: string, d: CalendarDay): number {
+  const t = dayOf(now, tz);
+  return Math.round((Date.UTC(d.year, d.month, d.day) - Date.UTC(t.year, t.month, t.day)) / 86_400_000);
 }
