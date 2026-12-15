@@ -3,7 +3,8 @@ import { cityName } from "../lib/cities";
 import { buildIcs, googleCalendarUrl, inviteText, type Meeting } from "../lib/meeting";
 import { calendarDayOf } from "../lib/meetingDay";
 import { personRange, type Span } from "../lib/summary";
-import { browserTz, formatDate, tzLabel } from "../lib/time";
+import { periodOf } from "../lib/windows";
+import { browserTz, formatDate, localHour, tzLabel } from "../lib/time";
 import Avatar from "./Avatar";
 import { ArrowRight, Calendar, Copy, Download } from "./Icons";
 
@@ -24,14 +25,14 @@ export default function SharedMeeting({ meeting, now, is24h, copy, onLeave }: Pr
 
   return (
     <div className="stack">
-      <section className="card invited">
+      <section className="invited">
         <div className="eyebrow">{past ? "This meeting has passed" : "You're invited"}</div>
         <h1>{meeting.title}</h1>
         {meeting.organizer && <p className="muted">Proposed by {meeting.organizer}</p>}
         {meeting.message && <blockquote>{meeting.message}</blockquote>}
       </section>
 
-      <section className="card summary">
+      <section className="summary">
         <span className="summary-icon"><Calendar size={24} /></span>
         <div>
           <div className="summary-date">Your time · {formatDate(span.startMs, me)}</div>
@@ -43,6 +44,10 @@ export default function SharedMeeting({ meeting, now, is24h, copy, onLeave }: Pr
         </div>
       </section>
 
+      {!past && periodOf(localHour(span.startMs, me)).key === "night" && (
+        <div className="status warn" role="status">Heads up: this is during the night where you are. Reply to the organizer if another time suits you better.</div>
+      )}
+
       {meeting.calendar && !past && (
         <div className="cta-row">
           <a className="btn primary" href={googleCalendarUrl(meeting, url, is24h)} target="_blank" rel="noopener noreferrer"><Calendar size={16} /> Google Calendar</a>
@@ -52,7 +57,7 @@ export default function SharedMeeting({ meeting, now, is24h, copy, onLeave }: Pr
 
       <section className="block">
         <h2>Everyone's time</h2>
-        <div className="card list">
+        <div className="list">
           {meeting.people.map((p, i) => {
             const r = personRange(span, p.tz, is24h, calendarDayOf(span.startMs, p.tz));
             return (
@@ -63,8 +68,8 @@ export default function SharedMeeting({ meeting, now, is24h, copy, onLeave }: Pr
                   <small>{p.city ?? cityName(p.tz)} · {tzLabel(span.startMs, p.tz)}</small>
                 </div>
                 <div className="local-when">
-                  <b>{r.text}</b>
                   <small>{formatDate(span.startMs, p.tz)}{r.hint ? ` · ${r.hint}` : ""}</small>
+                  <b>{r.text}</b>
                 </div>
               </div>
             );

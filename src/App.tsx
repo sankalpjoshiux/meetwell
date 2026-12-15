@@ -6,14 +6,15 @@ import PeopleGroup from "./components/PeoplePanel";
 import SelectedView from "./components/SelectedView";
 import Settings from "./components/Settings";
 import SharedMeeting from "./components/SharedMeeting";
-import Suggestions from "./components/Suggestions";
+import Suggestions, { type SuggestItem } from "./components/Suggestions";
 import { cityName } from "./lib/cities";
 import { readMeetingHash, type Meeting } from "./lib/meeting";
 import { buildShareHash, loadState, newId, saveState, type AppState } from "./lib/storage";
-import { spanFor, type Row } from "./lib/summary";
+import { joinNames, spanFor, type Row } from "./lib/summary";
 import { themeColor, themeVars } from "./lib/theme";
 import { browserTz, calendarDay, dayColumns, formatHourShort, formatTime, localHour, offsetFromToday, type CalendarDay } from "./lib/time";
-import { inRange, recommend } from "./lib/windows";
+import { useMedia } from "./lib/useMedia";
+import { closest, inRange, recommend } from "./lib/windows";
 
 const MAX_PEOPLE = 12;
 const PRESETS = [
@@ -23,6 +24,8 @@ const PRESETS = [
 
 export default function App() {
   const me = useMemo(() => browserTz(), []);
+  const wide = useMedia("(min-width: 1024px)");
+  const stripCount = wide ? 7 : 5;
   const [state, setState] = useState<AppState>(() =>
     loadState(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false),
   );
@@ -58,7 +61,7 @@ export default function App() {
   }, []);
 
   const rows: Row[] = useMemo(
-    () => (state.includeYou ? [{ id: "you", name: "You", tz: me }, ...state.people] : state.people),
+    () => (state.includeYou ? [{ id: "you", name: "You", tz: me, city: cityName(me) }, ...state.people] : state.people),
     [state.includeYou, state.people, me],
   );
   const bench = state.benchmark ?? me;
@@ -73,12 +76,27 @@ export default function App() {
   const cols = useMemo(() => dayColumns(day, bench), [day, bench]);
   const hours = useMemo(() => rows.map((r) => cols.map((c) => localHour(c, r.tz))), [rows, cols]);
   const awake = useMemo(() => hours.map((row) => row.map((h) => inRange(h, from, to))), [hours, from, to]);
-  const top = useMemo(() => recommend(hours, from, to, { limit: 3 }), [hours, from, to]);
-  const all = useMemo(() => recommend(hours, from, to, { limit: 24 }), [hours, from, to]);
-  const dateLabel = useMemo(
-    () => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(Date.UTC(day.year, day.month, day.day)),
+  const strict = useMemo(() => recommend(hours, from, to, { limit: 24 }), [hours, from, to]);
+  const loose = useMemo(() => (strict.length ? [] : closest(hours, from, to, { limit: 12 })), [strict, hours, from, to]);
+  const dayLong = useMemo(
+    () => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" }).format(Date.UTC(day.year, day.month, day.day)),
     [day],
   );
+  const dayKey = `${day.year}-${day.month}-${day.day}`;
+
+  const items: SuggestItem[] = useMemo(() => {
+    if (strict.length) {
+      return strict.map((w) => {
+        const hrs = w.end - w.start + 1;
+        return { start: w.start, end: w.end, sub: `${hrs} ${hrs === 1 ? "hr" : "hrs"} · everyone awake`, warn: false };
+      });
+    }
+    return loose.map((w) => {
+      const hrs = w.end - w.start + 1;
+      const names = joinNames(w.outsideRows.map((i) => rows[i].name));
+      return { start: w.start, end: w.end, sub: `${hrs} ${hrs === 1 ? "hr" : "hrs"} · ${names} outside awake hours`, warn: true };
+    });
+  }, [strict, loose, rows]);
 
   const selection: Selection | null = useMemo(() => {
     if (!sel) return null;
@@ -87,10 +105,10 @@ export default function App() {
     return { start: Math.min(a, h), end: Math.max(a, h) };
   }, [sel, cols.length]);
 
-  // Start on the best suggestion whenever the day, people or hours change.
-  const signature = `${day.year}-${day.month}-${day.day}|${bench}|${from}|${to}|${rows.map((r) => r.id + r.tz).join()}`;
+  // Start on the best option whenever the day, people or hours change.
+  const signature = `${dayKey}|${bench}|${from}|${to}|${rows.map((r) => r.id + r.tz).join()}`;
   useEffect(() => {
-    const first = top[0];
+    const first = items[0];
     anchorRef.current = first ? first.start : 0;
     setSel(first ? { anchor: first.start, head: first.end } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,7 +140,7 @@ export default function App() {
 
   const selectDay = (off: number) => {
     setDayOffset(off);
-    setStripStart((s) => (off < s ? off : off > s + 4 ? off - 4 : s));
+    setStripStart((s) => (off < s ? off : off > s + stripCount - 1 ? off - (stripCount - 1) : s));
   };
   const pickDate = (d: CalendarDay) => selectDay(offsetFromToday(now, bench, d));
 
@@ -153,24 +171,29 @@ export default function App() {
     </header>
   );
 
-  let body;
-  if (shared) {
-    body = <SharedMeeting meeting={shared} now={now} is24h={state.is24h} copy={copy} onLeave={goHome} />;
-  } else if (view === "share" && selection) {
-    body = (
+  const shareView = (embedded: boolean) =>
+    selection ? (
       <SelectedView
-        rows={rows} span={spanFor(cols, selection.start, selection.end)} benchTz={bench} is24h={state.is24h}
+        embedded={embedded} rows={rows} span={spanFor(cols, selection.start, selection.end)} benchTz={bench} is24h={state.is24h}
         outsideIds={outsideIds} title={state.groupName} organizer={state.organizer}
         onTitle={(groupName) => patch({ groupName })} onOrganizer={(organizer) => patch({ organizer })}
         onBack={() => setView("plan")} copy={copy} say={say}
       />
+    ) : (
+      <div className="side-empty">Drag across the timeline to pick a time. It appears here, ready to share.</div>
     );
+
+  let body;
+  if (shared) {
+    body = <SharedMeeting meeting={shared} now={now} is24h={state.is24h} copy={copy} onLeave={goHome} />;
+  } else if (!wide && view === "share" && selection) {
+    body = shareView(false);
   } else {
     body = (
       <div className="stack">
         <div className="hero">
           <h1>Find a time that works for everyone</h1>
-          <p>See when your people are awake, find the overlap, and share the meeting in seconds. For team calls, clients, friends and family.</p>
+          <p>See when your people are awake, find the overlap, and share an invite in seconds. For team calls, clients, friends and family.</p>
         </div>
 
         <PeopleGroup
@@ -180,74 +203,87 @@ export default function App() {
           onCopyLink={() => copy(`${location.origin}${location.pathname}${buildShareHash(state.people, state.benchmark)}`, "Group link copied. It holds names and cities only.")}
         />
 
-        <DayStrip now={now} tz={bench} stripStart={stripStart} selected={dayOffset} day={day} onSelect={selectDay} onPickDate={pickDate} />
+        <div className="layout">
+          <section className="panel main">
+            <DayStrip now={now} tz={bench} count={stripCount} stripStart={stripStart} selected={dayOffset} day={day} onSelect={selectDay} onPickDate={pickDate} />
 
-        {rows.length === 0 ? (
-          <div className="card empty"><Users size={28} /><p>Add someone to see the overlap.</p></div>
-        ) : (
-          <section className="card grid-card">
-            <div className="grid-tools">
-              <label className="pill-select">
-                <Globe size={15} />
-                <select aria-label="Show times in" value={bench} onChange={(e) => patch({ benchmark: e.target.value === me ? null : e.target.value })}>
-                  {benchOptions.map((o) => <option key={o.tz} value={o.tz}>{o.label}</option>)}
-                </select>
-              </label>
-              <div className="seg" role="group" aria-label="Awake hours">
-                {PRESETS.map((p) => (
-                  <button key={p.key} className={hoursMode === p.key ? "on" : ""} onClick={() => { setCustomHours(false); patch({ awakeFrom: p.from, awakeTo: p.to }); }}>{p.label}</button>
-                ))}
-                <button className={hoursMode === "custom" ? "on" : ""} onClick={() => setCustomHours(true)}>Custom</button>
-              </div>
-            </div>
-            {hoursMode === "custom" && (
-              <div className="range-pick">
-                <span>Awake from</span>
-                <select aria-label="Awake from" value={from} onChange={(e) => patch({ awakeFrom: Math.min(+e.target.value, to - 1) })}>
-                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
-                </select>
-                <span>to</span>
-                <select aria-label="Awake until" value={to} onChange={(e) => patch({ awakeTo: Math.max(+e.target.value, from + 1) })}>
-                  {Array.from({ length: 24 }, (_, h) => h + 1).map((h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
-                </select>
-                <span className="muted">on everyone's own clock</span>
+            {rows.length === 0 ? (
+              <div className="empty"><Users size={28} /><p>Add someone to see the overlap.</p></div>
+            ) : (
+              <>
+                <div className="day-head" key={"h" + dayKey}>
+                  <h2>{dayLong}</h2>
+                  <span>{dayOffset === 0 ? "Today · " : ""}{benchLabel} time</span>
+                </div>
+
+                <div className="grid-tools">
+                  <label className="pill-select">
+                    <Globe size={15} />
+                    <select aria-label="Show times in" value={bench} onChange={(e) => patch({ benchmark: e.target.value === me ? null : e.target.value })}>
+                      {benchOptions.map((o) => <option key={o.tz} value={o.tz}>{o.label}</option>)}
+                    </select>
+                  </label>
+                  <div className="seg" role="group" aria-label="Awake hours">
+                    {PRESETS.map((p) => (
+                      <button key={p.key} className={hoursMode === p.key ? "on" : ""} onClick={() => { setCustomHours(false); patch({ awakeFrom: p.from, awakeTo: p.to }); }}>{p.label}</button>
+                    ))}
+                    <button className={hoursMode === "custom" ? "on" : ""} onClick={() => setCustomHours(true)}>Custom</button>
+                  </div>
+                </div>
+                {hoursMode === "custom" && (
+                  <div className="range-pick">
+                    <span>Awake from</span>
+                    <select aria-label="Awake from" value={from} onChange={(e) => patch({ awakeFrom: Math.min(+e.target.value, to - 1) })}>
+                      {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
+                    </select>
+                    <span>to</span>
+                    <select aria-label="Awake until" value={to} onChange={(e) => patch({ awakeTo: Math.max(+e.target.value, from + 1) })}>
+                      {Array.from({ length: 24 }, (_, h) => h + 1).map((h) => <option key={h} value={h}>{formatHourShort(h, state.is24h)}</option>)}
+                    </select>
+                    <span className="muted">on everyone's own clock</span>
+                  </div>
+                )}
+
+                <div className="timeline">
+                  <div className="swap" key={"g" + dayKey}>
+                    <Grid
+                      rows={rows} cols={cols} awake={awake} selection={selection} is24h={state.is24h} benchTz={bench}
+                      nowMs={dayOffset === 0 ? now : null} onSelect={(a, h) => setSel({ anchor: a, head: h })} onClear={() => setSel(null)} anchorRef={anchorRef}
+                    />
+                  </div>
+                  <div className="legend">
+                    <span><i className="sw awake" /> Awake hours</span>
+                    <span><i className="sw asleep" /> Usually asleep</span>
+                    <span><i className="sw best" /> Selected time</span>
+                    {cols.length !== 24 && <span className="legend-note">This day has {cols.length} hours (clocks change).</span>}
+                  </div>
+                </div>
+                <p className="fine">Drag across the timeline to try any time, even outside awake hours. Or use the arrow keys.</p>
+
+                <Suggestions
+                  items={items} loose={strict.length === 0} selection={selection} range={range}
+                  onChoose={(w) => { anchorRef.current = w.start; setSel({ anchor: w.start, head: w.end }); }}
+                  onNextDay={() => selectDay(dayOffset + 1)}
+                />
+              </>
+            )}
+          </section>
+
+          {wide && <aside className="panel side">{shareView(true)}</aside>}
+        </div>
+
+        {!wide && selection && (
+          <>
+            {outsideNames.length > 0 && (
+              <div className="status warn" role="status">
+                <b>{joinNames(outsideNames)} might not be available.</b> {range(selection.start, selection.end)} is outside their awake hours. You can still share it.
               </div>
             )}
-
-            <Grid
-              rows={rows} cols={cols} awake={awake} selection={selection} is24h={state.is24h} benchTz={bench}
-              nowMs={dayOffset === 0 ? now : null} onSelect={(a, h) => setSel({ anchor: a, head: h })} onClear={() => setSel(null)} anchorRef={anchorRef}
-            />
-
-            <div className="legend">
-              <span><i className="sw awake" /> Awake</span>
-              <span><i className="sw asleep" /> Usually asleep</span>
-              <span><i className="sw best" /> Selected time</span>
-              {cols.length !== 24 && <span className="legend-note">This day has {cols.length} hours (clocks change).</span>}
-            </div>
-            <p className="fine">Drag across the grid to try a time, or use the arrow keys. Times are in {benchLabel} time.</p>
-          </section>
+            <button className="btn primary big sticky" onClick={() => { setView("share"); window.scrollTo({ top: 0 }); }}>
+              Next: share this time <ArrowRight size={18} />
+            </button>
+          </>
         )}
-
-        {rows.length > 0 && (
-          <Suggestions
-            top={top} all={all} selection={selection} range={range} dateLabel={dateLabel}
-            onChoose={(w) => { anchorRef.current = w.start; setSel({ anchor: w.start, head: w.end }); }}
-            onNextDay={() => selectDay(dayOffset + 1)}
-          />
-        )}
-
-        {selection && (
-          <div className={"status " + (outsideNames.length ? "warn" : "ok")} role="status">
-            {outsideNames.length === 0
-              ? `${range(selection.start, selection.end)} works: everyone is awake.`
-              : `${range(selection.start, selection.end)}: ${outsideNames.join(", ")} would be outside awake hours.`}
-          </div>
-        )}
-
-        <button className="btn primary big sticky" disabled={!selection} onClick={() => { setView("share"); window.scrollTo({ top: 0 }); }}>
-          Next: share this time <ArrowRight size={18} />
-        </button>
       </div>
     );
   }

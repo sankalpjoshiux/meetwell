@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freeColumns, groupRuns, periodOf, recommend } from "./windows";
+import { closest, freeColumns, groupRuns, periodOf, recommend } from "./windows";
 
 describe("periodOf", () => {
   it("classifies the boundaries", () => {
@@ -64,5 +64,28 @@ describe("recommend", () => {
       expect(w.start).toBeGreaterThanOrEqual(9);
       expect(w.end).toBeLessThan(18);
     });
+  });
+});
+
+describe("closest", () => {
+  const day = Array.from({ length: 24 }, (_, h) => h);
+  const shifted = (n: number) => day.map((h) => (h + n) % 24);
+
+  it("finds options when nobody overlaps, fewest people outside first", () => {
+    const rows = [day, shifted(12)]; // always opposite: someone is always asleep or edge
+    expect(recommend(rows, 9, 18)).toEqual([]);
+    const out = closest(rows, 9, 18, { limit: 5 });
+    expect(out.length).toBeGreaterThan(0);
+    out.forEach((w) => expect(w.outside).toBeGreaterThanOrEqual(1));
+    for (let i = 1; i < out.length; i++) expect(out[i].outside).toBeGreaterThanOrEqual(out[i - 1].outside);
+  });
+  it("reports who is outside", () => {
+    const out = closest([[10, 11], [3, 4]], 8, 21, { size: 2 });
+    expect(out[0].outsideRows).toEqual([1]);
+  });
+  it("never overlaps", () => {
+    const out = closest([day, shifted(12)], 9, 18, { limit: 10 });
+    const sorted = [...out].sort((a, b) => a.start - b.start);
+    sorted.slice(1).forEach((w, i) => expect(w.start).toBeGreaterThan(sorted[i].end));
   });
 });

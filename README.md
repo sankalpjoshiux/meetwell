@@ -6,8 +6,9 @@ Add anyone's city and it draws their day as a strip of color: gold for daylight,
 
 ## Features
 
-- Pick a day, see everyone's awake hours as green bars, and the best overlap as a blue band.
-- Suggested times: ranked slots where everyone is awake, daytime first. Switch between waking hours, work hours or a custom range.
+- Pick a day, see everyone's awake hours as green bars, and the best overlap as a blue band. Each row shows that person's own date and local time at the selected slot, so a day change is easy to see.
+- Desktop: timeline on the left, a sticky "Selected time" panel on the right with local times and share buttons. Phones get a two-step flow.
+- Suggested times: ranked slots where everyone is awake, daytime first. If none exist, "Closest times" ranks slots by how few people are outside their awake hours. Any time can be shared; the invite warns who may not be available. Switch between waking hours, work hours or a custom range.
 - Share the meeting: pick a slot, then share a link. Each person opens a page showing the time in their own timezone, with Google Calendar and `.ics` buttons. You can also copy the message or open your email app with the invite ready.
 - Meeting links hold everything in the URL (time, names, cities). No server, no account.
 - Any city: about 100 curated cities plus every IANA zone your browser knows, or type a zone like `Asia/Tokyo`.

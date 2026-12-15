@@ -1,50 +1,64 @@
 import { useState } from "react";
-import type { ScoredWindow } from "../lib/windows";
+import { ArrowRight } from "./Icons";
+
+export interface SuggestItem {
+  start: number;
+  end: number;
+  sub: string;
+  warn: boolean;
+}
 
 interface Props {
-  top: ScoredWindow[];
-  all: ScoredWindow[];
+  items: SuggestItem[];
+  loose: boolean; // nothing fits everyone, so these are the closest options
   selection: { start: number; end: number } | null;
   range: (start: number, end: number) => string;
-  dateLabel: string;
-  onChoose: (w: ScoredWindow) => void;
+  onChoose: (i: SuggestItem) => void;
   onNextDay: () => void;
 }
 
-export default function Suggestions({ top, all, selection, range, dateLabel, onChoose, onNextDay }: Props) {
-  const [expanded, setExpanded] = useState(false);
-  const list = expanded ? all : top;
+const SHOWN = 3;
 
-  return (
-    <section className="block" aria-labelledby="sugg-h">
-      <div className="block-head">
+export default function Suggestions({ items, loose, selection, range, onChoose, onNextDay }: Props) {
+  const [expanded, setExpanded] = useState(false);
+  const list = expanded ? items : items.slice(0, SHOWN);
+
+  if (items.length === 0) {
+    return (
+      <section className="sugg" aria-labelledby="sugg-h">
         <h2 id="sugg-h">Suggested times</h2>
-        {all.length > top.length && (
-          <button className="link-btn" onClick={() => setExpanded((e) => !e)}>{expanded ? "Show fewer" : "See all"}</button>
-        )}
-      </div>
-      {list.length === 0 ? (
-        <div className="card note">
-          <b>No time works for everyone on this day.</b>
-          <p>Try another day, or widen the awake hours.</p>
+        <div className="sugg-empty">
+          <span>Nothing to suggest for this day.</span>
           <button className="btn" onClick={onNextDay}>Check the next day</button>
         </div>
-      ) : (
-        <div className="radio-list" role="radiogroup" aria-label="Suggested times">
-          {list.map((w) => {
-            const on = !!selection && selection.start === w.start && selection.end === w.end;
-            const hrs = w.end - w.start + 1;
-            return (
-              <button key={w.start} className={"radio-card" + (on ? " on" : "")} role="radio" aria-checked={on} onClick={() => onChoose(w)}>
-                <span className="radio"><i /></span>
-                <span className="rc-text">
-                  <b>{range(w.start, w.end)}</b>
-                  <small>{dateLabel} · {hrs} {hrs === 1 ? "hr" : "hrs"} · everyone awake</small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="sugg" aria-labelledby="sugg-h">
+      <div className="sugg-title">
+        <h2 id="sugg-h">{loose ? "Closest times" : "Suggested times"}</h2>
+        {loose && <p>No time suits everyone on this day. You can still pick one. We'll say who may not be available.</p>}
+      </div>
+      <div className="radio-list" role="radiogroup" aria-label="Suggested times">
+        {list.map((w) => {
+          const on = !!selection && selection.start === w.start && selection.end === w.end;
+          return (
+            <button key={w.start} className={"radio-card" + (on ? " on" : "")} role="radio" aria-checked={on} onClick={() => onChoose(w)}>
+              <span className="radio"><i /></span>
+              <span className="rc-text">
+                <b>{range(w.start, w.end)}</b>
+                <small className={w.warn ? "warn" : ""}>{w.sub}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {items.length > SHOWN && (
+        <button className="more-btn" onClick={() => setExpanded((e) => !e)}>
+          {expanded ? "Fewer times" : "More times"} <ArrowRight size={14} />
+        </button>
       )}
     </section>
   );

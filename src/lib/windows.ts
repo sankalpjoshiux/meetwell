@@ -86,3 +86,41 @@ export function recommend(hours: HourGrid, from: number, to: number, opts: { lim
   }
   return taken;
 }
+
+export interface LooseWindow extends ScoredWindow {
+  outside: number; // how many people are outside their awake range somewhere in the window
+  outsideRows: number[]; // which rows
+}
+
+/**
+ * Closest options when no time suits everyone: short slots ranked by how few people
+ * are outside their awake range, then by comfort. Slots never overlap.
+ */
+export function closest(hours: HourGrid, from: number, to: number, opts: { limit?: number; size?: number } = {}): LooseWindow[] {
+  const { limit = 3, size = 2 } = opts;
+  if (hours.length === 0) return [];
+  const cols = hours[0].length;
+  const w = Math.min(size, cols);
+  const candidates: LooseWindow[] = [];
+  for (let s = 0; s + w - 1 < cols; s++) {
+    const e = s + w - 1;
+    const outsideRows: number[] = [];
+    let total = 0;
+    hours.forEach((row, ri) => {
+      let out = false;
+      for (let c = s; c <= e; c++) {
+        total += periodOf(row[c]).comfort;
+        if (!inRange(row[c], from, to)) out = true;
+      }
+      if (out) outsideRows.push(ri);
+    });
+    candidates.push({ start: s, end: e, score: total / (w * hours.length), outside: outsideRows.length, outsideRows });
+  }
+  candidates.sort((a, b) => a.outside - b.outside || b.score - a.score || a.start - b.start);
+  const taken: LooseWindow[] = [];
+  for (const c of candidates) {
+    if (taken.length >= limit) break;
+    if (taken.every((t) => c.end < t.start || c.start > t.end)) taken.push(c);
+  }
+  return taken;
+}

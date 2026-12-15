@@ -23,3 +23,10 @@ export function personRange(span: Span, tz: string, is24h: boolean, ref: Calenda
   const hint = d === 0 ? "" : d > 0 ? (d === 1 ? "next day" : `+${d} days`) : d === -1 ? "previous day" : `${d} days`;
   return { text, hint };
 }
+
+/** "Sam", "Sam and Priya", "Sam, Priya +2". */
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]}, ${names[1]} +${names.length - 2}`;
+}
