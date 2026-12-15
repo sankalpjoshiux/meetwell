@@ -1,0 +1,10 @@
+{
+  "name": "Meetwell",
+  "short_name": "Meetwell",
+  "description": "Find the best time to talk across timezones.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#F5F5F7",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
