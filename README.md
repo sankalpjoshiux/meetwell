@@ -1,8 +1,29 @@
 # Meetwell
 
-Meetwell finds the best time to talk to people in different timezones.
+Meetwell finds the best time to talk to people in different timezones. Live at [getmeetwell.vercel.app](https://getmeetwell.vercel.app/).
 
-Add anyone's city and it draws their day as a strip of color: gold for daylight, rose for dawn and dusk, indigo for night. Stack a few people and the hours where everyone is awake light up. Drag across the grid to test a time and see it on each person's clock. Meetwell also suggests windows that wake nobody at 3am.
+Add anyone's city and see their day as a bar: green when they are awake, grey when they sleep. Stack a few people and the hours where everyone is awake line up. Drag across the timeline, or type a start time and length, to try any time and see it on each person's clock. Meetwell also suggests times that wake nobody at 3am.
+
+## How it works
+
+**1. See everyone's day.** Pick a day, add people by city, and read the timeline. Each row shows that person's local time and date at the selected slot. Suggested times sit below it, ranked by comfort.
+
+![The planner on desktop: a timeline of five people, a selected time panel and suggested times](docs/planner-desktop.png)
+
+**2. Choose any time.** You do not have to use a suggestion. Drag on the timeline in 15 minute steps, or set a start time and a length. If someone would be outside their awake hours, Meetwell warns you and still lets you share it.
+
+![A custom 45 minute time at 8:30 PM, with a warning that five people are outside their awake hours](docs/custom-time.png)
+
+**3. Share it.** "Share link" makes a link that holds the whole meeting: the time, the names and the cities. No account and no server. Each person opens it and sees the time in their own timezone, with Google Calendar and `.ics` buttons.
+
+![The shared meeting page as seen from Tokyo, with a night-time heads-up and calendar buttons](docs/shared-meeting.png)
+
+**4. Use it anywhere.** It works on phones as a two-step flow, and has a dark theme.
+
+<p>
+  <img src="docs/planner-mobile.png" alt="The planner on a phone" width="260">
+  <img src="docs/dark.png" alt="The planner in dark mode" width="520">
+</p>
 
 ## Features
 
