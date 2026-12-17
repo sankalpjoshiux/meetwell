@@ -35,7 +35,7 @@ SITE_URL=https://your-site.example npm run build
 ```
 
 `dist/` is a static site. Upload the whole folder to any static host, in one deploy.
-The included workflow (`.github/workflows/deploy.yml`) publishes to GitHub Pages on every push to `main`. Set Pages source to "GitHub Actions" in the repo settings.
+On Vercel, import the repo, add `SITE_URL` as an environment variable, and deploy. Vercel builds every push to `main`.
 
 ## Layout
 
