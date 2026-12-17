@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DayStrip from "./components/DayStrip";
-import Grid, { type Selection } from "./components/Grid";
+import Grid, { type Slot } from "./components/Grid";
 import { ArrowRight, Globe, Link, Users } from "./components/Icons";
 import PeopleGroup from "./components/PeoplePanel";
 import SelectedView from "./components/SelectedView";
 import Settings from "./components/Settings";
 import SharedMeeting from "./components/SharedMeeting";
+import SlotPicker from "./components/SlotPicker";
+import { outsideRows, shiftToDay } from "./lib/slot";
 import Suggestions, { type SuggestItem } from "./components/Suggestions";
 import { cityName } from "./lib/cities";
 import { readMeetingHash, type Meeting } from "./lib/meeting";
 import { nativeShare } from "./lib/browser";
 import { buildShareHash, loadState, newId, readShareHash, saveState, type AppState } from "./lib/storage";
-import { joinNames, spanFor, type Row } from "./lib/summary";
+import { joinNames, type Row } from "./lib/summary";
 import { themeColor, themeVars } from "./lib/theme";
 import { browserTz, calendarDay, dayColumns, formatHourShort, formatTime, localHour, offsetFromToday, type CalendarDay } from "./lib/time";
 import { useMedia } from "./lib/useMedia";
@@ -35,11 +37,12 @@ export default function App() {
   const [view, setView] = useState<"plan" | "share">("plan");
   const [dayOffset, setDayOffset] = useState(0);
   const [stripStart, setStripStart] = useState(0);
-  const [sel, setSel] = useState<{ anchor: number; head: number } | null>(null);
+  const [slot, setSlot] = useState<Slot | null>(null);
   const [customHours, setCustomHours] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [toast, setToast] = useState("");
-  const anchorRef = useRef(0);
+  const custom = useRef(false); // true once the person set their own time
+  const lastDay = useRef("");
   const toastTimer = useRef<number | undefined>(undefined);
 
   const patch = useCallback((p: Partial<AppState>) => setState((s) => ({ ...s, ...p })), []);
@@ -99,30 +102,38 @@ export default function App() {
     }));
   }, [strict, loose, rows]);
 
-  const selection: Selection | null = useMemo(() => {
-    if (!sel) return null;
-    const a = Math.min(sel.anchor, cols.length - 1);
-    const h = Math.min(sel.head, cols.length - 1);
-    return { start: Math.min(a, h), end: Math.max(a, h) };
-  }, [sel, cols.length]);
+  const dayStart = cols[0];
+  const dayEnd = cols[cols.length - 1] + 3_600_000;
+  const setFree = (startMs: number, endMs: number) => {
+    custom.current = true;
+    setSlot({ startMs, endMs });
+  };
+  const choose = (w: SuggestItem) => {
+    custom.current = false;
+    setSlot({ startMs: cols[w.start], endMs: cols[w.end] + 3_600_000 });
+  };
 
-  // Start on the best option whenever the day, people or hours change.
+  // Start on the best option when the people, hours or zone change. Keep a custom time when only the day changes.
   const signature = `${dayKey}|${bench}|${from}|${to}|${rows.map((r) => r.id + r.tz).join()}`;
   useEffect(() => {
+    const dayOnly = lastDay.current !== "" && lastDay.current !== dayKey && custom.current;
+    lastDay.current = dayKey;
+    if (custom.current && slot) {
+      setSlot(dayOnly ? shiftToDay(slot.startMs, slot.endMs, bench, day) : slot);
+      return;
+    }
     const first = items[0];
-    anchorRef.current = first ? first.start : 0;
-    setSel(first ? { anchor: first.start, head: first.end } : null);
+    setSlot(first ? { startMs: cols[first.start], endMs: cols[first.end] + 3_600_000 } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
   const outsideIds = useMemo(() => {
     const s = new Set<string>();
-    if (!selection) return s;
-    rows.forEach((r, ri) => {
-      for (let c = selection.start; c <= selection.end; c++) if (!awake[ri][c]) s.add(r.id);
-    });
+    if (!slot) return s;
+    const flags = outsideRows(slot.startMs, slot.endMs, rows.map((r) => r.tz), from, to);
+    rows.forEach((r, ri) => flags[ri] && s.add(r.id));
     return s;
-  }, [selection, rows, awake]);
+  }, [slot, rows, from, to]);
   const outsideNames = rows.filter((r) => outsideIds.has(r.id)).map((r) => r.name);
 
   const say = (msg: string) => {
@@ -154,6 +165,7 @@ export default function App() {
 
   const fc = (ms: number) => formatTime(ms, bench, state.is24h);
   const range = (s: number, e: number) => `${fc(cols[s])} – ${fc(cols[e] + 3_600_000)}`;
+  const slotRange = slot ? `${fc(slot.startMs)} – ${fc(slot.endMs)}` : "";
   const activePreset = PRESETS.find((p) => p.from === from && p.to === to)?.key;
   const hoursMode = customHours || !activePreset ? "custom" : activePreset;
   // Open a shared planner link on the day it was shared.
@@ -195,21 +207,21 @@ export default function App() {
   );
 
   const shareView = (embedded: boolean) =>
-    selection ? (
+    slot ? (
       <SelectedView
-        embedded={embedded} rows={rows} span={spanFor(cols, selection.start, selection.end)} benchTz={bench} is24h={state.is24h}
+        embedded={embedded} rows={rows} span={slot} benchTz={bench} is24h={state.is24h}
         outsideIds={outsideIds} title={state.groupName} organizer={state.organizer}
         onTitle={(groupName) => patch({ groupName })} onOrganizer={(organizer) => patch({ organizer })}
         onBack={() => setView("plan")} copy={copy} say={say}
       />
     ) : (
-      <div className="side-empty">Drag across the timeline to pick a time. It appears here, ready to share.</div>
+      <div className="side-empty">Drag across the timeline or use Pick your own time. It appears here, ready to share.</div>
     );
 
   let body;
   if (shared) {
     body = <SharedMeeting meeting={shared} now={now} is24h={state.is24h} copy={copy} onLeave={goHome} />;
-  } else if (!wide && view === "share" && selection) {
+  } else if (!wide && view === "share" && slot) {
     body = shareView(false);
   } else {
     body = (
@@ -269,8 +281,8 @@ export default function App() {
                 <div className="timeline">
                   <div className="swap" key={"g" + dayKey}>
                     <Grid
-                      rows={rows} cols={cols} awake={awake} selection={selection} is24h={state.is24h} benchTz={bench}
-                      nowMs={dayOffset === 0 ? now : null} onSelect={(a, h) => setSel({ anchor: a, head: h })} onClear={() => setSel(null)} anchorRef={anchorRef}
+                      rows={rows} cols={cols} awake={awake} slot={slot} is24h={state.is24h} benchTz={bench}
+                      nowMs={dayOffset === 0 ? now : null} onSlot={setFree} onClear={() => setSlot(null)}
                     />
                   </div>
                   <div className="legend">
@@ -282,9 +294,11 @@ export default function App() {
                 </div>
                 <p className="fine">Drag across the timeline to try any time, even outside awake hours. Or use the arrow keys.</p>
 
+                <SlotPicker slot={slot} day={day} tz={bench} is24h={state.is24h} dayStart={dayStart} dayEnd={dayEnd} onSlot={setFree} />
+
                 <Suggestions
-                  items={items} loose={strict.length === 0} selection={selection} range={range}
-                  onChoose={(w) => { anchorRef.current = w.start; setSel({ anchor: w.start, head: w.end }); }}
+                  items={items} loose={strict.length === 0} slot={slot} cols={cols} range={range}
+                  onChoose={choose}
                   onNextDay={() => selectDay(dayOffset + 1)}
                 />
               </>
@@ -294,11 +308,11 @@ export default function App() {
           {wide && <aside className="panel side">{shareView(true)}</aside>}
         </div>
 
-        {!wide && selection && (
+        {!wide && slot && (
           <>
             {outsideNames.length > 0 && (
               <div className="status warn" role="status">
-                <b>{joinNames(outsideNames)} might not be available.</b> {range(selection.start, selection.end)} is outside their awake hours. You can still share it.
+                <b>{joinNames(outsideNames)} might not be available.</b> {slotRange} is outside their awake hours. You can still share it.
               </div>
             )}
             <button className="btn primary big sticky" onClick={() => { setView("share"); window.scrollTo({ top: 0 }); }}>

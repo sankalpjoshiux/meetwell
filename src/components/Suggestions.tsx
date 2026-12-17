@@ -12,7 +12,8 @@ export interface SuggestItem {
 interface Props {
   items: SuggestItem[];
   loose: boolean; // nothing fits everyone, so these are the closest options
-  selection: { start: number; end: number } | null;
+  slot: { startMs: number; endMs: number } | null;
+  cols: number[];
   range: (start: number, end: number) => string;
   onChoose: (i: SuggestItem) => void;
   onNextDay: () => void;
@@ -20,7 +21,7 @@ interface Props {
 
 const SHOWN = 3;
 
-export default function Suggestions({ items, loose, selection, range, onChoose, onNextDay }: Props) {
+export default function Suggestions({ items, loose, slot, cols, range, onChoose, onNextDay }: Props) {
   const [expanded, setExpanded] = useState(false);
   const list = expanded ? items : items.slice(0, SHOWN);
 
@@ -51,7 +52,7 @@ export default function Suggestions({ items, loose, selection, range, onChoose, 
       </div>
       <div className="radio-list" role="radiogroup" aria-label={loose ? "Closest times" : "Suggested times"}>
         {list.map((w) => {
-          const on = !!selection && selection.start === w.start && selection.end === w.end;
+          const on = !!slot && slot.startMs === cols[w.start] && slot.endMs === cols[w.end] + 3_600_000;
           return (
             <button key={w.start} className={"radio-card" + (on ? " on" : "")} role="radio" aria-checked={on} onClick={() => onChoose(w)}>
               <span className="radio"><i /></span>

@@ -31,7 +31,10 @@ export function relativeFromNow(ms: number, nowMs: number): string {
 }
 
 export function durationText(ms: number): string {
-  const h = ms / 3_600_000;
-  const v = Number.isInteger(h) ? String(h) : h.toFixed(1);
-  return `${v} ${h === 1 ? "hour" : "hours"}`;
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (m === 0) return `${h} ${h === 1 ? "hour" : "hours"}`;
+  return `${h} h ${m} min`;
 }

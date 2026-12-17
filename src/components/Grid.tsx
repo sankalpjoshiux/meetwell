@@ -1,27 +1,27 @@
-import { useMemo, useRef, type KeyboardEvent, type MutableRefObject, type PointerEvent } from "react";
+import { useMemo, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { cityName } from "../lib/cities";
 import type { Row } from "../lib/summary";
 import { dayOf, formatDate, formatHourShort, formatTime, HOUR_MS, tzLabel, wallTimeAt } from "../lib/time";
+import { slotFromDrag, STEP } from "../lib/slot";
 import { groupRuns } from "../lib/windows";
 import Avatar from "./Avatar";
 import { Home } from "./Icons";
 
-export interface Selection {
-  start: number;
-  end: number;
+export interface Slot {
+  startMs: number;
+  endMs: number;
 }
 
 interface Props {
   rows: Row[];
   cols: number[];
   awake: boolean[][]; // [row][col]
-  selection: Selection | null;
+  slot: Slot | null;
   is24h: boolean;
   benchTz: string;
   nowMs: number | null; // only set when the grid shows today
-  onSelect: (anchor: number, head: number) => void;
+  onSlot: (startMs: number, endMs: number) => void;
   onClear: () => void;
-  anchorRef: MutableRefObject<number>;
 }
 
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -36,39 +36,54 @@ function dayTag(ms: number, tz: string): string {
   return `${get("weekday")} ${get("day")}`;
 }
 
-export default function Grid({ rows, cols, awake, selection, is24h, benchTz, nowMs, onSelect, onClear, anchorRef }: Props) {
-  const dragging = useRef(false);
+export default function Grid({ rows, cols, awake, slot, is24h, benchTz, nowMs, onSlot, onClear }: Props) {
+  const drag = useRef<number | null>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const n = cols.length;
+  const dayStart = cols[0];
+  const dayEnd = cols[n - 1] + HOUR_MS;
+  const total = dayEnd - dayStart;
+  const frac = (ms: number) => Math.min(1, Math.max(0, (ms - dayStart) / total));
   const pct = (i: number) => `${(i / n) * 100}%`;
 
-  const colAt = (e: PointerEvent): number | null => {
-    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-col]");
-    return el ? Number(el.dataset.col) : null;
+  const msAt = (clientX: number): number | null => {
+    const r = layer.current?.getBoundingClientRect();
+    if (!r || r.width === 0 || clientX < r.left) return null;
+    return dayStart + Math.min(1, (clientX - r.left) / r.width) * total;
   };
-  const down = (e: PointerEvent) => {
+  const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    const c = colAt(e);
-    if (c === null) return;
-    dragging.current = true;
-    anchorRef.current = c;
-    onSelect(c, c);
+    const ms = msAt(e.clientX);
+    if (ms === null) return;
+    drag.current = ms;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const s = slotFromDrag(ms, ms, dayStart, dayEnd);
+    onSlot(s.startMs, s.endMs);
   };
-  const move = (e: PointerEvent) => {
-    if (!dragging.current) return;
-    const c = colAt(e);
-    if (c !== null) onSelect(anchorRef.current, c);
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag.current === null) return;
+    const ms = msAt(e.clientX);
+    if (ms === null) return;
+    const s = slotFromDrag(drag.current, ms, dayStart, dayEnd);
+    onSlot(s.startMs, s.endMs);
   };
   const up = () => {
-    dragging.current = false;
+    drag.current = null;
   };
   const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") return onClear();
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
-    const head = selection ? (anchorRef.current === selection.start ? selection.end : selection.start) : Math.floor(n / 2);
-    const next = e.key === "ArrowRight" ? Math.min(n - 1, head + 1) : Math.max(0, head - 1);
-    if (!selection || !e.shiftKey) anchorRef.current = next;
-    onSelect(anchorRef.current, next);
+    const d = e.key === "ArrowRight" ? STEP : -STEP;
+    const cur = slot ?? { startMs: dayStart + Math.floor(n / 2) * HOUR_MS, endMs: dayStart + Math.floor(n / 2) * HOUR_MS + HOUR_MS };
+    if (!slot) return onSlot(cur.startMs, cur.endMs);
+    if (e.shiftKey) {
+      const end = Math.min(dayEnd, Math.max(cur.startMs + STEP, cur.endMs + d));
+      return onSlot(cur.startMs, end);
+    }
+    const len = cur.endMs - cur.startMs;
+    const start = Math.min(dayEnd - len, Math.max(dayStart, cur.startMs + d));
+    onSlot(start, start + len);
   };
 
   const segments = useMemo(() => awake.map((flags) => groupRuns(flags)), [awake]);
@@ -96,14 +111,14 @@ export default function Grid({ rows, cols, awake, selection, is24h, benchTz, now
     const i = cols.findIndex((c) => nowMs >= c && nowMs < c + HOUR_MS);
     if (i >= 0) nowPos = (i + (nowMs - cols[i]) / HOUR_MS) / n;
   }
-  const at = selection ? cols[selection.start] : nowMs ?? cols[0];
+  const at = slot ? slot.startMs : nowMs ?? cols[0];
 
   return (
     <div
       className="g"
       tabIndex={0}
       role="group"
-      aria-label="Timezone grid. Use the left and right arrow keys to pick a time. Shift extends it. Escape clears it."
+      aria-label="Timezone grid. Use the left and right arrow keys to move the time in 15 minute steps. Shift with an arrow changes the length. Escape clears it."
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
@@ -139,8 +154,8 @@ export default function Grid({ rows, cols, awake, selection, is24h, benchTz, now
                 <span key={t.i} className={"g-date" + (t.split ? " split" : "")} style={{ left: pct(t.i) }}>{t.label}</span>
               ))}
               <div className="g-cells">
-                {cols.map((c, i) => (
-                  <span key={c} data-col={i} title={`${formatTime(c, r.tz, is24h)} for ${r.name}`} />
+                {cols.map((c) => (
+                  <span key={c} title={`${formatTime(c, r.tz, is24h)} for ${r.name}`} />
                 ))}
               </div>
             </div>
@@ -150,16 +165,16 @@ export default function Grid({ rows, cols, awake, selection, is24h, benchTz, now
 
       <div className="g-overlay" aria-hidden="true">
         <div className="g-label" />
-        <div className="g-layer">
+        <div className="g-layer" ref={layer}>
           {axis.map(({ i }) => <i key={i} className="g-gl" style={{ left: pct(i) }} />)}
           {nowPos !== null && <div className="g-now" style={{ left: `${nowPos * 100}%` }}><span>now</span></div>}
-          {selection && (
+          {slot && (
             <>
-              <div className="g-band" style={{ left: pct(selection.start), width: `${((selection.end - selection.start + 1) / n) * 100}%` }} />
-              <div className="g-line" style={{ left: pct(selection.start) }}>
-                <span className={"g-pill" + (selection.start / n > 0.88 ? " r" : selection.start / n < 0.05 ? " l" : "")}>
-                  <i>{formatDate(cols[selection.start], benchTz)}</i>
-                  {formatTime(cols[selection.start], benchTz, is24h)}
+              <div className="g-band" style={{ left: `${frac(slot.startMs) * 100}%`, width: `${(frac(slot.endMs) - frac(slot.startMs)) * 100}%` }} />
+              <div className="g-line" style={{ left: `${frac(slot.startMs) * 100}%` }}>
+                <span className={"g-pill" + (frac(slot.startMs) > 0.88 ? " r" : frac(slot.startMs) < 0.05 ? " l" : "")}>
+                  <i>{formatDate(slot.startMs, benchTz)}</i>
+                  {formatTime(slot.startMs, benchTz, is24h)}
                 </span>
               </div>
             </>
